@@ -1,0 +1,250 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/* ===========================
+   Core models
+   =========================== */
+
+model User {
+  id           String   @id @default(uuid())
+  username     String   @unique
+  email        String   @unique
+  password     String
+  role         String
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  patient      Patient?
+  doctor       Doctor?
+
+  // messaging
+  threadParticipants ThreadParticipant[]
+  messages           Message[]
+
+  @@map("users")
+}
+
+model Patient {
+  id               String   @id @default(uuid())
+  userId           String   @unique
+  firstName        String
+  lastName         String
+  dateOfBirth      DateTime
+  gender           String
+  phoneNumber      String
+  address          String?
+  bloodGroup       String?
+  allergies        String?
+  emergencyContact String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  appointments    Appointment[]
+  medicalRecords  MedicalRecord[]
+  prescriptions   Prescription[]
+
+  // billing
+  invoices        Invoice[]
+
+  @@map("patients")
+}
+
+model Doctor {
+  id              String   @id @default(uuid())
+  userId          String   @unique
+  firstName       String
+  lastName        String
+  specialization  String
+  licenseNumber   String   @unique
+  phoneNumber     String
+  yearsExperience Int?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  appointments    Appointment[]
+  medicalRecords  MedicalRecord[]
+  prescriptions   Prescription[]
+
+  @@map("doctors")
+}
+
+model Appointment {
+  id        String   @id @default(uuid())
+  patientId String
+  doctorId  String
+  dateTime  DateTime
+  status    String   @default("SCHEDULED")
+  reason    String?
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  patient   Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  doctor    Doctor   @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+
+  @@map("appointments")
+}
+
+model MedicalRecord {
+  id         String   @id @default(uuid())
+  patientId  String
+  doctorId   String
+  diagnosis  String
+  symptoms   String?
+  treatment  String?
+  notes      String?
+  visitDate  DateTime @default(now())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  patient    Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  doctor     Doctor   @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+
+  @@map("medical_records")
+}
+
+model Prescription {
+  id             String   @id @default(uuid())
+  patientId      String
+  doctorId       String
+  medicationName String
+  dosage         String
+  frequency      String
+  duration       String
+  instructions   String?
+  prescribedDate DateTime @default(now())
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  patient        Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  doctor         Doctor   @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+
+  @@map("prescriptions")
+}
+
+/* ===========================
+   Messaging models
+   =========================== */
+
+model MessageThread {
+  id          String              @id @default(uuid())
+  subject     String?
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  participants ThreadParticipant[]
+  messages     Message[]
+
+  @@map("msg_threads")
+  @@index([updatedAt])
+}
+
+model ThreadParticipant {
+  id         String   @id @default(uuid())
+  threadId   String
+  userId     String
+  role       String
+  lastReadAt DateTime?
+
+  thread    MessageThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([threadId, userId])
+  @@map("msg_thread_participants")
+  @@index([userId])
+}
+
+model Message {
+  id           String   @id @default(uuid())
+  threadId     String
+  senderUserId String
+  body         String
+  createdAt    DateTime @default(now())
+
+  thread       MessageThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  sender       User          @relation(fields: [senderUserId], references: [id], onDelete: Cascade)
+  attachments  MessageAttachment[]
+
+  @@map("msg_messages")
+  @@index([threadId, createdAt])
+}
+
+model MessageAttachment {
+  id        String @id @default(uuid())
+  messageId String
+  url       String
+  filename  String
+  mimeType  String?
+  size      Int?
+
+  message   Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@map("msg_attachments")
+  @@index([messageId])
+}
+
+/* ===========================
+   Billing models
+   =========================== */
+
+enum InvoiceStatus {
+  DUE
+  PAID
+  CANCELED
+}
+
+enum PaymentStatus {
+  REQUIRES_PAYMENT
+  SUCCEEDED
+  CANCELED
+}
+
+model Invoice {
+  id                    String        @id @default(uuid())
+  patientId             String
+  description           String
+  amountCents           Int
+  currency              String        @default("USD")
+  status                InvoiceStatus @default(DUE)
+  dueDate               DateTime?
+  receiptUrl            String?
+  stripeSessionId       String?
+  stripePaymentIntentId String?
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  patient  Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  payments Payment[]
+
+  @@map("invoices")
+  @@index([patientId, status])
+  @@index([createdAt])
+}
+
+model Payment {
+  id                    String        @id @default(uuid())
+  invoiceId             String
+  provider              String        @default("STRIPE")
+  stripeSessionId       String?
+  stripePaymentIntentId String?
+  amountCents           Int
+  currency              String        @default("USD")
+  status                PaymentStatus @default(REQUIRES_PAYMENT)
+  createdAt             DateTime      @default(now())
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@map("payments")
+  @@index([invoiceId])
+  @@index([stripeSessionId])
+  @@index([stripePaymentIntentId])
+}
